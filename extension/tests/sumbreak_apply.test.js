@@ -5,18 +5,27 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 // A small model of LinkedIn's Sumbreak board: tap a tile to select it, then tap
-// an equal orthogonal neighbour to merge into it. The source cell empties. Like
+// an equal orthogonal neighbour to merge into it. Multipliers ("x2") merge with
+// any adjacent number and multiply it. The source cell empties. Like
 // the real game, a merge then animates for a while (animationReads polls of the
 // paint roles) and taps during the animation are ignored.
 function sumbreakGame(initial, { acceptMerges = true, svgLabels = true, animationReads = 0 } = {}) {
   const rows = initial.length, columns = initial[0].length;
   const values = initial.flat();
   let selected = null, clicks = 0, ignoredClicks = 0, animating = 0, animated = [];
+  const factor = value => (typeof value === 'string' ? Number(value.slice(1)) : null);
+  const merge = (a, b) => (typeof a === 'number' && typeof b === 'number' ? (a === b ? a * 2 : null)
+    : typeof a === 'number' && factor(b) ? a * factor(b) : factor(a) && typeof b === 'number' ? b * factor(a) : null);
   const buttons = values.map((_, index) => ({
     index,
     getAttribute: name => {
+      const multiplier = factor(values[index]);
       if (name === 'aria-pressed') return String(selected === index);
-      if (name === 'aria-label') return `Número ${values[index]}, fila ${Math.floor(index / columns) + 1}, columna ${index % columns + 1}`;
+      if (name === 'data-numo-kind') return multiplier ? 'wildcard' : 'number';
+      if (name === 'aria-label') {
+        const where = `fila ${Math.floor(index / columns) + 1}, columna ${index % columns + 1}`;
+        return multiplier ? `Multiplicar por ${multiplier}, ${where}` : `Número ${values[index]}, ${where}`;
+      }
       return null;
     },
     click() {
@@ -28,8 +37,9 @@ function sumbreakGame(initial, { acceptMerges = true, svgLabels = true, animatio
       const a = selected, b = index;
       const adjacent = Math.abs(Math.floor(a / columns) - Math.floor(b / columns)) + Math.abs(a % columns - b % columns) === 1;
       selected = null;
-      if (acceptMerges && adjacent && values[a] === values[b]) {
-        values[b] *= 2;
+      const merged = merge(values[a], values[b]);
+      if (acceptMerges && adjacent && merged !== null) {
+        values[b] = merged;
         values[a] = null;
         animating = animationReads;
         animated = [a, b];
@@ -41,17 +51,19 @@ function sumbreakGame(initial, { acceptMerges = true, svgLabels = true, animatio
     getBoundingClientRect: () => ({ left: 20, top: 40, width: columns * 100, height: rows * 100,
       right: 20 + columns * 100, bottom: 40 + rows * 100 }),
     querySelector(selector) {
-      let match = selector.match(/^\[data-numo-index="(\d+)"\]( button\[data-numo-kind="number"\])?$/);
+      const tileSelector = 'button:is([data-numo-kind="number"], [data-numo-kind="wildcard"])';
+      let match = selector.match(/^\[data-numo-index="(\d+)"\]( .+)?$/);
+      if (match && match[2] && match[2].trim() !== tileSelector) return null;
       if (match) {
         const index = Number(match[1]);
         if (index >= values.length) return null;
         const tile = values[index] === null ? null : buttons[index];
-        return match[2] ? tile : { querySelector: () => tile };
+        return match[2] ? tile : { querySelector: inner => (inner === tileSelector ? tile : null) };
       }
       match = selector.match(/^\[data-numo-svg-cell="(\d+)"\] \[data-numo-label\]$/);
       if (match) {
         const value = values[Number(match[1])];
-        return svgLabels && value !== null ? { textContent: String(value) } : null;
+        return svgLabels && value !== null ? { textContent: String(value).replace(/^x/, '×') } : null;
       }
       return null;
     },
@@ -197,4 +209,38 @@ test('Sumbreak asks the page for its board and sends only the board values', asy
   await context.solveBoardCore({ tabId: 1, puzzleType: 'sumbreak', apiBaseUrl: 'http://localhost', selection });
   assert.equal(message.type, 'readSumbreakPageBoard');
   assert.deepEqual(JSON.parse(JSON.stringify(options.parsedBoard)), { board: TODAY });
+});
+
+// Sumbreak #13 (2026-11-30) added multiplier tiles. The game puts n×k on the
+// target whichever way round the number and multiplier are tapped.
+const MULTIPLIER_BOARD = [[2, 'x2', 4, 8], ['x2', 2, 8, 256], [1, 4, 16, 'x4'], [1, 1, 'x4', 8]];
+
+test('Sumbreak reads multiplier tiles from both the SVG label and the aria-label', () => {
+  for (const svgLabels of [true, false]) {
+    const game = sumbreakGame(MULTIPLIER_BOARD, { svgLabels });
+    assert.deepEqual(JSON.parse(JSON.stringify(game.context.readSumbreakPageBoard().board)), MULTIPLIER_BOARD);
+  }
+});
+
+test('Sumbreak applies merges onto and from multiplier tiles', async () => {
+  const game = sumbreakGame([[2, 'x2'], ['x4', 1]]);
+  const moves = [
+    { row: 0, col: 0, to_row: 0, to_col: 1, value: 4 },
+    { row: 1, col: 0, to_row: 1, to_col: 1, value: 4 },
+    { row: 1, col: 1, to_row: 0, to_col: 1, value: 8 },
+  ];
+  const result = { solved: true, board_size: 2, moves, details: { rows: 2, columns: 2, board: [[2, 'x2'], ['x4', 1]] } };
+  const response = await game.context.applySumbreakSolution(result, null, {});
+  assert.equal(response.ok, true, response.error);
+  assert.equal(response.appliedCount, 3);
+  assert.deepEqual(game.values, [null, 8, null, null]);
+});
+
+test('Sumbreak computes merge values for numbers and multipliers', () => {
+  const { context } = sumbreakGame([[1, 1]]);
+  assert.equal(context.sumbreakMergeValue(4, 4), 8);
+  assert.equal(context.sumbreakMergeValue(4, 2), null);
+  assert.equal(context.sumbreakMergeValue(3, 'x4'), 12);
+  assert.equal(context.sumbreakMergeValue('x2', 5), 10);
+  assert.equal(context.sumbreakMergeValue('x2', 'x2'), null);
 });

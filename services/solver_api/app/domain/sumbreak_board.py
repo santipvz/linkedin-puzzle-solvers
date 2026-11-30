@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from .errors import InvalidBoard
 from .models import JsonDict
 
@@ -7,6 +9,8 @@ from .models import JsonDict
 MIN_SIDE = 2
 MAX_SIDE = 8
 MAX_TILE_VALUE = 1 << 24
+MAX_MULTIPLIER = 64
+_MULTIPLIER = re.compile(r"x([1-9]\d{0,2})")
 
 
 def validate_sumbreak_board(payload: object) -> JsonDict:
@@ -26,8 +30,12 @@ def validate_sumbreak_board(payload: object) -> JsonDict:
         for value in row:
             if value is None:
                 continue
-            if type(value) is not int or not 1 <= value <= MAX_TILE_VALUE:
-                raise InvalidBoard("Sumbreak cells must be positive integers or null for empty cells.")
+            multiplier = _MULTIPLIER.fullmatch(value) if isinstance(value, str) else None
+            if multiplier:
+                if not 2 <= int(multiplier.group(1)) <= MAX_MULTIPLIER:
+                    raise InvalidBoard(f"Sumbreak multipliers must be x2 through x{MAX_MULTIPLIER}.")
+            elif type(value) is not int or not 1 <= value <= MAX_TILE_VALUE:
+                raise InvalidBoard('Sumbreak cells must be positive integers, multipliers like "x2", or null for empty cells.')
             tiles += 1
     if tiles == 0:
         raise InvalidBoard("Sumbreak page data has no tiles.")

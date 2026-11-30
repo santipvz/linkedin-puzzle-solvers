@@ -85,6 +85,7 @@ PUZZLE_DEFINITIONS: tuple[PuzzleDefinition, ...] = (
         expected_board_size=3,
         sample_required=True,
         page_board_fixture="games/sumbreak_solver/tests/fixtures/linkedin-2026-11-18.json",
+        cache_revision=2,
     ),
 )
 

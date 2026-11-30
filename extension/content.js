@@ -600,6 +600,8 @@ function readWendPageBoard() {
   return selection ? { board, lengths, selection } : null;
 }
 
+const SUMBREAK_TILE_SELECTOR = 'button:is([data-numo-kind="number"], [data-numo-kind="wildcard"])';
+
 // Sumbreak boards may be rectangular; every other native board is square.
 function boardMustBeSquare(puzzleType) {
   return puzzleType !== "sumbreak";
@@ -613,16 +615,31 @@ function sumbreakBoardDimensions(root) {
     : null;
 }
 
+// Number tiles read as integers. Multiplier tiles (data-numo-kind="wildcard",
+// shown as "×2") read as the string "x2": they merge with any adjacent number.
 function sumbreakCellValue(root, index) {
   const cell = root.querySelector(`[data-numo-index="${index}"]`);
   if (!cell) return undefined;
-  const tile = cell.querySelector('button[data-numo-kind="number"]');
+  const tile = cell.querySelector(SUMBREAK_TILE_SELECTOR);
   if (!tile) return null;
+  const kind = tile.getAttribute("data-numo-kind");
+  if (kind !== "number" && kind !== "wildcard") return undefined;
   // The SVG label holds the digits; the aria-label is localized but also carries them.
   const label = root.querySelector(`[data-numo-svg-cell="${index}"] [data-numo-label]`)?.textContent?.trim();
-  const text = /^\d+$/.test(label || "") ? label : (tile.getAttribute("aria-label") || "").match(/\d+/)?.[0];
-  const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : undefined;
+  const labelDigits = (kind === "wildcard" ? /^[×xX*](\d+)$/ : /^(\d+)$/).exec(label || "")?.[1];
+  const value = Number(labelDigits ?? (tile.getAttribute("aria-label") || "").match(/\d+/)?.[0]);
+  if (!Number.isInteger(value) || value < 1) return undefined;
+  if (kind === "number") return value;
+  return value >= 2 ? `x${value}` : undefined;
+}
+
+// Value left on the target after merging two Sumbreak cells, or null when they cannot merge.
+function sumbreakMergeValue(source, target) {
+  const factor = value => (typeof value === "string" ? Number(value.slice(1)) : null);
+  if (Number.isInteger(source) && Number.isInteger(target)) return source === target ? source * 2 : null;
+  if (Number.isInteger(source) && factor(target)) return source * factor(target);
+  if (factor(source) && Number.isInteger(target)) return target * factor(source);
+  return null;
 }
 
 function readSumbreakBoardValues(root) {
@@ -2420,7 +2437,7 @@ async function applyWendSolution(result, selection, settings) {
 }
 
 function sumbreakTileButton(root, row, col, columns) {
-  return root?.querySelector(`[data-numo-index="${row * columns + col}"] button[data-numo-kind="number"]`) || null;
+  return root?.querySelector(`[data-numo-index="${row * columns + col}"] ${SUMBREAK_TILE_SELECTOR}`) || null;
 }
 
 // Sumbreak animates each merge (about 0.3–0.7 s) by giving the two tiles the
@@ -2465,8 +2482,7 @@ async function applySumbreakSolution(result, selection, settings) {
     const target = sumbreakTileButton(root, move.toRow, move.toCol, plan.columns);
     const before = root && readSumbreakBoardValues(root);
     if (!source || !target || !before) return fail("Could not find the Sumbreak tiles for the next move. Stopped applying.");
-    const half = move.value / 2;
-    if (before[move.row][move.col] !== half || before[move.toRow][move.toCol] !== half) {
+    if (sumbreakMergeValue(before[move.row][move.col], before[move.toRow][move.toCol]) !== move.value) {
       return fail("Sumbreak tiles do not match the planned move. Stopped applying.");
     }
     // A selected tile from a previous manual tap would turn our first tap into a merge attempt.

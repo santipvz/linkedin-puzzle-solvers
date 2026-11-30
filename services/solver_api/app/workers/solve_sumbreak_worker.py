@@ -17,7 +17,7 @@ from games.sumbreak_solver.src.sumbreak_solver import SumbreakSolver
 from services.solver_api.app.domain.sumbreak_board import validate_sumbreak_board
 
 
-PIPELINE_REVISION = 1
+PIPELINE_REVISION = 2
 
 
 def _failure(error: str, board_size: int = 0, **details: object) -> JsonDict:
