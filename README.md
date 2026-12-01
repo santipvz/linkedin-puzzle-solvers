@@ -74,6 +74,13 @@ Click an animated preview to open the original WebM recording of the current int
       <a href="docs/assets/readme/wend.webm"><img src="docs/assets/readme/wend.gif" alt="Wend solver demo — open WebM video"></a>
     </td>
   </tr>
+  <tr>
+    <td width="50%">
+      <h3 align="center">Sumbreak</h3>
+      <a href="docs/assets/readme/sumbreak.webm"><img src="docs/assets/readme/sumbreak.gif" alt="Sumbreak solver demo — open WebM video"></a>
+    </td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 <p align="center">
